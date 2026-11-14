@@ -862,43 +862,57 @@ class Project {
             if (!doNotResolveResources) {
                 if (resourceOutputType == "asm" || toolkit.isAssembler) asmFiles.add(output, input);
                 else if (resourceOutputType == "basic" || toolkit.isBasic) basFiles.add(output, input);
-                else ifcppFiles.add(output, input);
+                else cppFiles.add(output, input);
             }
 
         });
 
-        cppFiles.forEach((input) => {
-            if (toolkit.isCC65) {
-                // c files get compiled to asm
-                const output = this.#getBuildPath(input, "s");
-                asmFiles.add(output, input, "cpp");
-                depFiles.add(output, input, "asm");
+        if (toolkit.isCpp) {
+            cppFiles.forEach((input) => {
+                if (toolkit.isCC65) {
+                    // c files get compiled to asm
+                    const output = this.#getBuildPath(input, "s");
+                    asmFiles.add(output, input, "cpp");
+                    depFiles.add(output, input, "asm");
 
-                const dependencies = this.getFileReferences(input);
-                depFiles.add(output, dependencies);
+                    const dependencies = this.getFileReferences(input);
+                    depFiles.add(output, dependencies);
 
-            } else {
-                // c/c++ files get compiled to obj
-                const output = this.#getBuildPath(input, "o");
-                const extension = Utils.getExtension(input);
-                const rule = (extension != "c") ? "cpp" : "cc";
-                objFiles.add(output, input, rule);
-                depFiles.add(output, input, rule);
-            }
-        });
+                } else {
+                    // c/c++ files get compiled to obj
+                    const output = this.#getBuildPath(input, "o");
+                    const extension = Utils.getExtension(input);
+                    const rule = (extension != "c") ? "cpp" : "cc";
+                    objFiles.add(output, input, rule);
+                    depFiles.add(output, input, rule);
+                }
+            });
 
-        if (toolkit.isBasic) {
+            // add dependency information for object files
+            asmFiles.forEach((input) => {
+                objFiles.add(this.#getBuildPath(input, "o"), input, "asm");
+            });
+
+        } else if (toolkit.isRust) {
+
+            const dependencies = [];
+            rustFiles.forEach((input) => {
+                this.getFileReferences(input, dependencies);
+            });
+
+            depFiles.add(thisInstance.outfile, dependencies);
+
+            // add dependency information for object files
+            asmFiles.forEach((input) => {
+                objFiles.add(this.#getBuildPath(input, "o"), input, "asm");
+            });
+        } else if (toolkit.isBasic) {
             // generate one dependency list for all compilation units
             const dependencies = basFiles.clone();
             basFiles.forEach((filename) => {
                 this.getFileReferences(filename, dependencies);
             });
             depFiles.add(thisInstance.outfile, dependencies);
-        } else if (toolkit.isCpp || toolkit.isRust) {
-            // add dependency information for object files
-            asmFiles.forEach((input) => {
-                objFiles.add(this.#getBuildPath(input, "o"), input, "asm");
-            });
         } else if (toolkit.isAcme) {
             // generate one dependency list for all compilation units
             const dependencies = asmFiles.clone();
@@ -1434,13 +1448,6 @@ class Project {
             }
 
             const asm_flags = new NinjaArgs(["-Wall", "-g"]);
-
-            if (releaseBuild) {
-                asm_flags.add("-Os", "-flto");
-            } else {
-                asm_flags.add("-O0");
-            }
-
             if (asm_flags.indexOf("--config ") == -1) asm_flags.add(["--config", "mos-" + targetConfig + ".cfg"]);
 
             const flags = new NinjaArgs();
@@ -1469,6 +1476,8 @@ class Project {
 
             if (releaseBuild) {
                 flags.add("-C", "opt-level=\"s\"");
+                flags.add("-C", "lto");
+                flags.add("-C", "codegen-units=\"1\"");
             } else {
                 flags.add("-C", "opt-level=\"0\"");
             }
@@ -1507,11 +1516,21 @@ class Project {
 
             let target_build = "build $target | $dbg_out : rust " + Ninja.join(buildTree.rust.array());
 
-            if ((buildTree.gen && buildTree.gen.size > 0) || (buildTree.obj && buildTree.obj.size > 0)) {
+            if ((buildTree.gen && buildTree.gen.size > 0) || 
+                (buildTree.obj && buildTree.obj.size > 0) ||
+                (buildTree.deps && buildTree.deps.size > 0)) {
+
                 target_build += " |";
+
                 if (buildTree.gen && buildTree.gen.size > 0) {
                     target_build += " " + Ninja.join(buildTree.gen.array());
                 }
+               
+                if (buildTree.deps && buildTree.deps.size > 0) {
+                    const rustCrates = buildTree.deps.getAsArray(project.outfile);
+                    target_build += " " + Ninja.join(rustCrates);
+                }
+
                 if (buildTree.obj && buildTree.obj.size > 0) {
                     target_build += " " + Ninja.join(buildTree.obj.array());
                 }

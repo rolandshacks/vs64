@@ -15,6 +15,7 @@ BIND(module);
 // Required Modules
 //-----------------------------------------------------------------------------------------------//
 
+const { Utils } = require('utilities/utils');
 const { Logger } = require('logger/logger');
 
 const logger = new Logger("Scanner");
@@ -31,7 +32,8 @@ function isWhitespace(c) {
 
 const TokenType = {
     None: 0,
-    Include: 1
+    Include: 1,
+    Crate: 2
 };
 
 const TokenValueType = {
@@ -43,7 +45,8 @@ const TokenDescriptors = {
     "!src": { tokenType: TokenType.Include,valueType: TokenValueType.Filename },
     "!source": { tokenType: TokenType.Include,valueType: TokenValueType.Filename },
     "#include": { tokenType: TokenType.Include,valueType: TokenValueType.Filename },
-    "#import": { tokenType: TokenType.Include,valueType: TokenValueType.Filename }
+    "#import": { tokenType: TokenType.Include,valueType: TokenValueType.Filename },
+    "mod": { tokenType: TokenType.Include,valueType: TokenValueType.Filename }
 };
 
 class Token {
@@ -104,9 +107,11 @@ class Scanner {
         return referenceList;
     }
 
-    static #parse(source, _filename_) {
+    static #parse(source, filename) {
 
-        if (!source) return null;
+        if (!source || !filename) return null;
+
+        const fileType = Utils.getExtension(filename);
 
         let lineNumber = 0;
         let _colNumber_ = 0;
@@ -128,7 +133,7 @@ class Scanner {
                     if (source[pos] == '\n') pos++;
                 }
 
-                const token = Scanner.#parseLine(line, lineNumber);
+                const token = Scanner.#parseLine(line, lineNumber, fileType);
                 if (token) {
                     tokens.push(token);
                 }
@@ -148,8 +153,10 @@ class Scanner {
 
     }
 
-    static #parseLine(source, lineNumber) {
+    static #parseLine(source, lineNumber, fileType) {
         if (!source || source.length < 1) return null;
+
+        const isRust = (fileType == "rs");
 
         let pos = 0;
         let endpos = source.length;
@@ -160,59 +167,85 @@ class Scanner {
 
         const firstChar = source[pos];
 
-        // just scan for special tokens
-        if (firstChar != '!' && firstChar != '#') return null;
-
-        if (source.startsWith("!if", pos)) {
-            pos += 3;
-            while (pos < endpos && source[pos] != '!') {
-                pos++;
-            }
-
-            if (pos == endpos) return null;
-        }
-
         let token = null;
 
-        for (const tokenName of Object.keys(TokenDescriptors)) {
-            const tokenDescriptor = TokenDescriptors[tokenName];
+        // just scan for special tokens
+        if (isRust) {
+            // Rust code
 
-            if (source.startsWith(tokenName, pos)) {
-                pos += tokenName.length;
+            if (source.startsWith("mod", pos)) {
+                pos += 3;
+                if (pos == endpos || !isWhitespace(source[pos])) return null;
 
                 while (pos < endpos && isWhitespace(source[pos])) { pos++; }
-                if (pos == endpos) break;
+                if (pos == endpos) return null;
 
-                const startChar = source.charAt(pos);
-                if (startChar != '\"' && startChar != '\'' && startChar != '<') break;
-
-                pos++;
                 const startPos = pos;
-
-                let escaped = false;
-                while (pos < endpos) {
-                    const c = source.charAt(pos);
-                    if (escaped) {
-                        escaped = false;
-                    } else {
-                        if (c == '>') {
-                            if (startChar == '<') break;
-                        } else if (c == startChar) {
-                            break;
-                        } else if (c == '\\') {
-                            escaped = true;
-                        }
-                    }
-                    pos++;
-                }
+                while (pos < endpos && !isWhitespace(source[pos]) && source[pos] != ';') { pos++; }
 
                 let value = source.substring(startPos, pos).trim();
 
                 if (value.length > 0) {
-                    token = new Token(tokenDescriptor, value, lineNumber);
+                    const filename = value + "." + fileType;
+                    const tokenDescriptor = TokenDescriptors["mod"];
+                    token = new Token(tokenDescriptor, filename, lineNumber);
+                }
+            }
+
+        } else {
+            // other than Rust code
+
+            if (firstChar != '!' && firstChar != '#') return null;
+
+            if (source.startsWith("!if", pos)) {
+                pos += 3;
+                while (pos < endpos && source[pos] != '!') {
+                    pos++;
                 }
 
-                break;
+                if (pos == endpos) return null;
+            }
+
+            for (const tokenName of Object.keys(TokenDescriptors)) {
+                const tokenDescriptor = TokenDescriptors[tokenName];
+
+                if (source.startsWith(tokenName, pos)) {
+                    pos += tokenName.length;
+
+                    while (pos < endpos && isWhitespace(source[pos])) { pos++; }
+                    if (pos == endpos) break;
+
+                    const startChar = source.charAt(pos);
+                    if (startChar != '\"' && startChar != '\'' && startChar != '<') break;
+
+                    pos++;
+                    const startPos = pos;
+
+                    let escaped = false;
+                    while (pos < endpos) {
+                        const c = source.charAt(pos);
+                        if (escaped) {
+                            escaped = false;
+                        } else {
+                            if (c == '>') {
+                                if (startChar == '<') break;
+                            } else if (c == startChar) {
+                                break;
+                            } else if (c == '\\') {
+                                escaped = true;
+                            }
+                        }
+                        pos++;
+                    }
+
+                    let value = source.substring(startPos, pos).trim();
+
+                    if (value.length > 0) {
+                        token = new Token(tokenDescriptor, value, lineNumber);
+                    }
+
+                    break;
+                }
             }
         }
 
