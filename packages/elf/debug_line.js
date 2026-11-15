@@ -110,37 +110,26 @@ class DwarfDebugLineSection extends ElfSection {
     #resolveFiles(files, lookupPaths) {
         if (!files || files.length < 1) return;
 
-        const baseEntry = files[0].path;
-        let baseDir = null;
-
-        if (path.isAbsolute(baseEntry)) {
-            baseDir = Utils.isFile(baseEntry) ?
-                path.dirname(baseEntry) : baseEntry;
-        }
+        const baseDir = lookupPaths && lookupPaths.length > 0 ? lookupPaths[0].path : null;
+        const sourceRoot = this.elf.sourceRoot;
 
         for (const fileInfo of files) {
-            if (path.isAbsolute(fileInfo.path)) {
-                continue;
+            const lookupPath = lookupPaths ? lookupPaths[fileInfo.index || 0] : null;
+            let directory = lookupPath ? lookupPath.path : baseDir;
+            if (directory && !path.isAbsolute(directory)) {
+                directory = path.resolve(baseDir || sourceRoot || '.', directory);
             }
 
-            if (baseDir) {
-                const absPath = path.resolve(baseDir, fileInfo.path);
-                if (Utils.fileExists(absPath)) {
-                    fileInfo.path = Utils.normalizePath(absPath);
-                    continue;
+            let absPath = path.resolve(directory || sourceRoot || '.', fileInfo.path);
+            if (!Utils.fileExists(absPath) && sourceRoot && baseDir && path.isAbsolute(baseDir)) {
+                const relativePath = path.relative(baseDir, absPath);
+                if (relativePath != '..' && !relativePath.startsWith('..' + path.sep) && !path.isAbsolute(relativePath)) {
+                    const remappedPath = path.resolve(sourceRoot, relativePath);
+                    if (Utils.fileExists(remappedPath)) absPath = remappedPath;
                 }
             }
 
-            if (lookupPaths) {
-                for (const lookupPath of lookupPaths) {
-                    const absPath = path.resolve(lookupPath.path, fileInfo.path);
-                    if (Utils.fileExists(absPath)) {
-                        fileInfo.path = Utils.normalizePath(absPath);
-                        continue;
-                    }
-                }
-            }
-
+            fileInfo.path = Utils.normalizePath(absPath);
         }
     }
 
@@ -206,7 +195,6 @@ class DwarfDebugLineSection extends ElfSection {
                 unit.files = this.#deserializePathList(deserializer);
             }
 
-            this.#resolveFiles(unit.includes);
             this.#resolveFiles(unit.files, unit.includes);
 
             if (deserializer.ofs >= endOfs) {
@@ -235,11 +223,12 @@ class DwarfDebugLineSection extends ElfSection {
 //-----------------------------------------------------------------------------------------------//
 
 class DwarfDebugLineEntry {
-    constructor(address, address_end, source, line) {
+    constructor(address, address_end, source, line, prologueEnd = false) {
         this.address = address;
         this.address_end = address_end ? address_end : address;
         this.source = source;
         this.line = line;
+        this.prologueEnd = prologueEnd;
     }
 }
 
@@ -291,25 +280,20 @@ class DwarfDebugLineProgram {
         const state = this._state;
         const unit = this._unit;
 
-        if (state.is_stmt) {
-            //console.log("0x" + state.address.toString(16) + " : " + unit.files[state.file].path + ", line " + state.line);
-            if (null == this._lastLine || this._lastLine.file != state.file || this._lastLine.line != state.line) {
-                this._section.addEntry(new DwarfDebugLineEntry(
-                    state.address,
-                    state.address,
-                    unit.files[state.file].path,
-                    state.line
-                ));
+        if (this._lastLine && state.address > this._lastLine.address) {
+            this._lastLine.address_end = state.address - 1;
+        }
 
-                if (null == this._lastLine) {
-                    this._lastLine = {};
-                }
-
-                this._lastLine.file = state.file;
-                this._lastLine.line = state.line;
-            } else {
-                console.log("duplicate");
-            }
+        this._lastLine = null;
+        if (!state.end_sequence && state.line > 0 && unit.files[state.file]) {
+            this._lastLine = new DwarfDebugLineEntry(
+                state.address,
+                state.address,
+                unit.files[state.file].path,
+                state.line,
+                state.prologue_end
+            );
+            this._section.addEntry(this._lastLine);
         }
 
         // no need to store information

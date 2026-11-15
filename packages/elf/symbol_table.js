@@ -75,15 +75,23 @@ class ElfSymbol {
             this._name = stringTable.get(nameRef);
         }
 
-        this.value = deserializer.readSize();
-        this.size = deserializer.read32();
+        let info = null;
+        if (deserializer.format == 2) {
+            info = deserializer.read8();
+            this.other = deserializer.read8();
+            this.refSectionIndex = deserializer.read16();
+            this.value = deserializer.read64();
+            this.size = deserializer.read64();
+        } else {
+            this.value = deserializer.read32();
+            this.size = deserializer.read32();
+            info = deserializer.read8();
+            this.other = deserializer.read8();
+            this.refSectionIndex = deserializer.read16();
+        }
 
-        const info = deserializer.read8();
         this.binding = ((info >> 4) & 0xff);
         this.type = (info & 0x0f);
-
-        this.other = deserializer.read8();
-        this.refSectionIndex = deserializer.read16();
 
     }
 

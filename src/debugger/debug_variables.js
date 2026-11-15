@@ -722,7 +722,11 @@ class DebugVariablesProvider {
             const emu = session._emulator;
             const cpuState = emu.getCpuState();
             symbolScope = debugInfo.getFunctionByAddr(cpuState.cpuRegisters.PC);
-            if (null != symbolScope) {
+            if (debugInfo.getLocalSymbolsAt) {
+                const memory = await emu.readMemory(0, 0xffff);
+                symbols = debugInfo.getLocalSymbolsAt(cpuState.cpuRegisters.PC,
+                    memory, cpuState);
+            } else if (null != symbolScope) {
                 symbols = symbolScope.debugSymbols;
             }
         } else {
@@ -771,7 +775,29 @@ class DebugVariablesProvider {
 
         const variables = [];
 
-        if (parentSymbol.data_type == DebugDataType.STRUCT) {
+        if (parentSymbol.isArray || parentSymbol.data_type == DebugDataType.ARRAY ||
+            (parentSymbol.num_children && parentSymbol.data_size)) {
+
+            variables.push({
+                name: "length",
+                type: parentSymbol.label,
+                value: numChildren.toString(),
+                variablesReference: 0
+            });
+
+            const values = await session.unpackArraySymbol(parentSymbol);
+            if (values) {
+                for (let idx = 0; idx < values.length; idx++) {
+                    variables.push({
+                        name: (idx + 1).toString(),
+                        type: parentSymbol.label,
+                        value: values[idx],
+                        variablesReference: 0
+                    });
+                }
+            }
+
+        } else if (parentSymbol.data_type == DebugDataType.STRUCT) {
 
             const unpackedMembers = await session.unpackStructureSymbol(parentSymbol, pointerSymbol);
 
@@ -786,30 +812,6 @@ class DebugVariablesProvider {
                 }
             }
 
-        } else if (parentSymbol.data_type == DebugDataType.ARRAY) {
-
-            variables.push({
-                // add array information first
-                name: "length",
-                type: parentSymbol.label,
-                value: numChildren.toString(),
-                variablesReference: 0
-            });
-
-            const values = await session.unpackArraySymbol(parentSymbol);
-
-            if (null != values) {
-                let idx = 0;
-                for (const value of values) {
-                    variables.push({
-                        name: (idx+1).toString(),
-                        type: parentSymbol.label,
-                        value: value,
-                        variablesReference: 0
-                    });
-                    idx++;
-                }
-            }
         }
 
         return variables;

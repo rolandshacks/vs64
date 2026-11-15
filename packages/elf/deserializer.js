@@ -16,10 +16,10 @@ class ElfDeserializer {
     constructor(data, ofs, params) {
         this._data = data;
         this._params = params || {};
-        this._format = ElfConstants.FormatElf32;
+        this._format = this._params.format || ElfConstants.FormatElf32;
         this._ofs = ofs || 0;
         this._length = data.length;
-        this._msb = false;
+        this._msb = this._params.msb || false;
     }
 
     get buffer() {
@@ -117,25 +117,10 @@ class ElfDeserializer {
 
     read64() {
         this.assertAvailable(8);
-
-        const _data_ = this._data;
-        const _ofs_ = this._ofs;
-
-        const a = this.read32();
-        const b = this.read32();
-
-        let v;
-
-        if (this._msb) {
-            v = (a << 32) | b;
-        } else {
-            v = (b << 32) | a;
-        }
-
-        //(this._msb) ? data.readBigInt64BE(ofs) : data.readBigInt64LE(ofs);
-        //this.#inc(8);
-
-        return v;
+        const v = this._msb ? this._data.readBigUInt64BE(this._ofs) : this._data.readBigUInt64LE(this._ofs);
+        if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("64-bit value exceeds safe integer range");
+        this.#inc(8);
+        return Number(v);
     }
 
     read32() {
@@ -185,6 +170,12 @@ class ElfDeserializer {
 
         if (1 == size) return this.read8();
         if (2 == size) return this.read16();
+        if (3 == size) {
+            const a = this.read8();
+            const b = this.read8();
+            const c = this.read8();
+            return this._msb ? (a * 65536 + b * 256 + c) : (a + b * 256 + c * 65536);
+        }
         if (4 == size) return this.read32();
         if (8 == size) return this.read64();
         if (16 == size) return this.read128();
@@ -231,7 +222,7 @@ class ElfDeserializer {
 
         for (;;) {
             const c = this.#readNext();
-            if (c == null || c == '\0') break;
+            if (c == null || c == 0) break;
             s += String.fromCharCode(c);
         }
 
@@ -319,7 +310,7 @@ class ElfDeserializer {
         return (this._format == ElfConstants.FormatElf64) ? 8 : 4;
     }
 
-    readAttribute(formCode, params) {
+    readAttribute(formCode, params, implicitConst = null) {
 
         let byteSize = null;
 
@@ -345,8 +336,11 @@ class ElfDeserializer {
                 break;
 
             case DwarfFormCodes.Address:
-            case DwarfFormCodes.RefAddr:
                 byteSize = params.addressSize || this.#getArchSize();
+                break;
+
+            case DwarfFormCodes.RefAddr:
+                byteSize = this.#getArchSize();
                 break;
 
             case DwarfFormCodes.Flag:
@@ -365,6 +359,7 @@ class ElfDeserializer {
                 break;
 
             case DwarfFormCodes.StrX3:
+            case DwarfFormCodes.AddrX3:
                 byteSize = 3;
                 break;
 
@@ -377,7 +372,7 @@ class ElfDeserializer {
                 break;
 
             case DwarfFormCodes.StrP:
-            case DwarfFormCodes.LineStringRef:
+            case DwarfFormCodes.LineStringP:
             case DwarfFormCodes.SecOffset:
             case DwarfFormCodes.StrpSup:
                 byteSize = this.#getArchSize();
@@ -464,10 +459,15 @@ class ElfDeserializer {
                     break;
 
                 case DwarfFormCodes.ImplicitConst:
+                    value = implicitConst;
                     break;
 
                 case DwarfFormCodes.ExprLoc:
-                    // 0 bytes valid?
+                case DwarfFormCodes.Block:
+                case DwarfFormCodes.Block1:
+                case DwarfFormCodes.Block2:
+                case DwarfFormCodes.Block4:
+                    value = Buffer.alloc(0);
                     break;
 
                 default:
@@ -483,8 +483,16 @@ class ElfDeserializer {
                     ofs = this.read(byteSize);
                     break;
 
+                case DwarfFormCodes.AddrX1:
+                case DwarfFormCodes.AddrX2:
+                case DwarfFormCodes.AddrX3:
+                case DwarfFormCodes.AddrX4:
+                    ref = this.read(byteSize);
+                    refIsAddr = true;
+                    break;
+
                 case DwarfFormCodes.StrP:
-                case DwarfFormCodes.LineStringRef:
+                case DwarfFormCodes.LineStringP:
                 case DwarfFormCodes.StrpSup:
                     ref = this.read(byteSize);
                     break;
@@ -497,6 +505,9 @@ class ElfDeserializer {
                 case DwarfFormCodes.Data2:
                 case DwarfFormCodes.Data4:
                 case DwarfFormCodes.Data8:
+                    value = this.read(byteSize);
+                    break;
+
                 case DwarfFormCodes.Data16:
                 case DwarfFormCodes.Block1:
                 case DwarfFormCodes.Block2:
@@ -526,9 +537,9 @@ class ElfDeserializer {
                 if (refIsAddr) {
                     if (params.addressTable) value = params.addressTable.get(ref);
                 } else if (refIsRange) {
-                    if (params.rangeTable) value = params.rangeTable.get(ref);
+                    value = params.rangeTable ? params.rangeTable.get(ref) : ref;
                 } else if (refIsLoc) {
-                    if (params.locationTable) value = params.locationTable.get(ref);
+                    value = params.locationTable ? params.locationTable.get(ref) : ref;
                 } else if (params.stringTable) {
                     value = params.stringTable.get(ref);
                 } else {

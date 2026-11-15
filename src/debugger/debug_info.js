@@ -125,6 +125,19 @@ class DebugInfo {
         return null;
     }
 
+    getInlineFunctionByAddr(addr) {
+        let best = null;
+        for (const entry of this._inlineFunctions || []) {
+            if (addr < entry.address || addr > entry.address_end) continue;
+            if (!best || entry.depth > best.depth ||
+                (entry.depth === best.depth &&
+                    entry.address_end - entry.address < best.address_end - best.address)) {
+                best = entry;
+            }
+        }
+        return best;
+    }
+
     #load(filename, project) {
 
         const toolkit = project.toolkit;

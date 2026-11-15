@@ -9,12 +9,15 @@ const CPU6502op = require('./opcodes');
 const CallStackSize = 128;
 
 const ENABLE_6510_MODE = true;
+const ENABLE_EMULATION_IDENTIFIER = true;
+const EMULATION_IDENTIFIER_ADDR = 0xdfa0;
+const EMULATION_IDENTIFIER_MAGIC = [0x56, 0x53, 0x36, 0x34];
 
 const ROMS = (ENABLE_6510_MODE) ? {
-	kernal: Uint8Array.fromBase64(require('cpu/roms/kernal')),
-	basic: Uint8Array.fromBase64(require('cpu/roms/basic')),
-	char: Uint8Array.fromBase64(require('cpu/roms/char')),
-	d1541: Uint8Array.fromBase64(require('cpu/roms/1541'))
+	kernal: Buffer.from(require('cpu/roms/kernal'), 'base64'),
+	basic: Buffer.from(require('cpu/roms/basic'), 'base64'),
+	char: Buffer.from(require('cpu/roms/char'), 'base64'),
+	d1541: Buffer.from(require('cpu/roms/1541'), 'base64')
 } : null;
 
 class CPU6502 {
@@ -164,6 +167,12 @@ class CPU6502 {
             this.writeMem(0xFFFD, (startAddress>>8) & 0xFF);
             this.writeMem(0xFFFC, (startAddress & 0xFF));
         }
+
+		if (ENABLE_EMULATION_IDENTIFIER) {
+			for (let i=0; i<EMULATION_IDENTIFIER_MAGIC.length; i++) {
+            	this.writeMem(EMULATION_IDENTIFIER_ADDR + i, EMULATION_IDENTIFIER_MAGIC[i] & 0xff);
+			}
+		}
     }
 
 	/**

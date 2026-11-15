@@ -776,8 +776,14 @@ Debugging support for the CC65 toolkit
 Debugging support for the LLVM Toolkit (Elf/Dwarf):
 
 - Source level debugging
-- Resolve global symbol table
-- General debug and type information are not handled, yet
+- Inspect globals in Symbols and active C++ locals and parameters in Locals
+- Show DWARF primitive, array, pointer, and structure type information when available
+
+Debugging support for the Rust Toolkit (Elf/Dwarf):
+
+- Source level debugging
+- Inspect globals in Symbols and active Rust locals and parameters in Locals
+- Show DWARF type information when available
 
 Debugging support for the BASIC Toolkit:
 - Source level debugging

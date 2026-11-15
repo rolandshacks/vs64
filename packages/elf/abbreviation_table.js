@@ -7,6 +7,7 @@
 //-----------------------------------------------------------------------------------------------//
 
 const { ElfSection } = require('elf/section');
+const { DwarfFormCodes } = require('elf/types');
 
 //-----------------------------------------------------------------------------------------------//
 // Elf Abbreviation Table Section
@@ -18,9 +19,10 @@ class DwarfAbbreviationTableSection extends ElfSection {
         this._abbreviations = null;
     }
 
-    get(code) {
+    get(code, tableOffset) {
         if (!this._abbreviations) return null;
-        return this._abbreviations.get(code);
+        const table = this._abbreviations.get(tableOffset);
+        return table ? table.get(code) : null;
     }
 
     resolve() {
@@ -30,6 +32,8 @@ class DwarfAbbreviationTableSection extends ElfSection {
         const endOfs = deserializer.ofs + this._header.size;
 
         this._abbreviations = new Map();
+        let table = new Map();
+        this._abbreviations.set(deserializer.ofs, table);
 
         while (!deserializer.eof()) {
             if (deserializer.ofs >= endOfs) {
@@ -40,6 +44,10 @@ class DwarfAbbreviationTableSection extends ElfSection {
 
             abbreviation.code = deserializer.readULEB128();
             if (!abbreviation.code) {
+                if (deserializer.ofs < endOfs) {
+                    table = new Map();
+                    this._abbreviations.set(deserializer.ofs, table);
+                }
                 continue; // end of abbreviations for unit
             }
 
@@ -52,18 +60,22 @@ class DwarfAbbreviationTableSection extends ElfSection {
                     break;
                 }
 
-                const attribute = {};
+                const attribute = {
+                    name: deserializer.readULEB128(),
+                    formCode: deserializer.readULEB128(),
+                    implicitConst: null
+                };
 
-                attribute.name = deserializer.readULEB128();
-                if (!attribute.name) break;
+                if (!attribute.name || !attribute.formCode) break;
 
-                attribute.formCode = deserializer.readULEB128();
-                if (!attribute.formCode) break; // last entry
+                if (attribute.formCode == DwarfFormCodes.ImplicitConst) {
+                    attribute.implicitConst = deserializer.readLEB128();    
+                }
 
                 abbreviation.attributes.push(attribute);
             }
 
-            this._abbreviations.set(abbreviation.code, abbreviation);
+            table.set(abbreviation.code, abbreviation);
 
         }
     }

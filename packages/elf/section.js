@@ -6,7 +6,7 @@
 // Required Modules
 //-----------------------------------------------------------------------------------------------//
 
-const { ElfSectionTypes } = require('elf/types');
+const { ElfConstants, ElfSectionTypes } = require('elf/types');
 const { ElfDeserializer } = require('elf/deserializer');
 
 //-----------------------------------------------------------------------------------------------//
@@ -94,7 +94,8 @@ class ElfSection {
     getDeserializer() {
         if (!this.buffer) return null;
         const deserializer = new ElfDeserializer(this.buffer, 0, {
-            format: this.elf.format
+            format: this.elf.format,
+            msb: this.elf.header.endianness == ElfConstants.BigEndian
         });
         return deserializer;
     }

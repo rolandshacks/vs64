@@ -1162,6 +1162,10 @@ class DebugInterface {
         await this.do_step(debugStepType);
     }
 
+    supportsStep() {
+        return (this.do_step != DebugInterface.prototype.do_step);
+    }
+
     async do_step(_debugStepType_) {}
 
     async read(_addr_, _size_) {

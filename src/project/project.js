@@ -55,6 +55,7 @@ class Project {
     get outdebug() { return this._outdebug; }
     get compilecommandsfile() { return this._compilecommandsfile; }
     get cargotomlfile() { return this._cargotomlfile; }
+    get rustresourcemodfile() { return this._rustresourcemodfile; }
     get cpppropertiesfile() { return this._cpppropertiesfile; }
     get buildfiles() { return this._buildfiles; }
     get includes() { return this._includes; }
@@ -145,6 +146,7 @@ class Project {
         this._compilecommandsfile = path.resolve(this._builddir, "compile_commands.json");
         this._cpppropertiesfile = path.resolve(this._basedir, ".vscode", "c_cpp_properties.json");
         this._cargotomlfile = path.resolve(this._builddir, "Cargo.toml");
+        this._rustresourcemodfile = path.resolve(this._builddir, "resources.rs");
 
         this.#load();
 
@@ -194,6 +196,7 @@ class Project {
             this.#writeCppProperties();
         } else if (toolkit.isRust) {
             //this.#writeCargoToml();
+            this.#writeRustResourceMod();
         }
     }
 
@@ -284,7 +287,11 @@ class Project {
             }
 
             if (!this.releaseBuild) {
-                definitions.push("DEBUG");
+                if (toolkit.isRust) {
+                    definitions.push("DEBUG=1");
+                } else {
+                    definitions.push("DEBUG");
+                }
             }
 
             if (null != toolkit.builtInDefines) {
@@ -542,6 +549,48 @@ class Project {
             logger.error("could not write cpp properties file: " + e);
         }
 
+    }
+
+    #writeRustResourceMod() {
+        const project = this;
+
+        this.#createBuildDir();
+
+        const buildTree = this.buildTree;
+        if (null == buildTree) return;
+
+        const filename = this.rustresourcemodfile;
+
+        const filetime = Utils.getFileTime(filename);
+        if (this._modificationTime && filetime >= this._modificationTime) {
+            return;
+        }
+
+        const fileContent = [];
+
+        fileContent.push("////////////////////////////////////////////////////////////////////////////////");
+        fileContent.push("// RESOURCE MODULES");
+        fileContent.push("// generated file: DO NOT EDIT!");
+        fileContent.push("////////////////////////////////////////////////////////////////////////////////");
+
+        const builddir = this.builddir;
+
+        buildTree.gen.forEach((to, from, rule) => {
+            if (rule == "res") {
+                const filename = to;
+                const modName = path.basename(filename, path.extname(filename));
+                fileContent.push("");
+                fileContent.push("#[path = \"" + filename + "\"]");
+                fileContent.push("pub mod " + modName + ";");
+            }
+        });
+
+        try {
+            const s = fileContent.join("\n");
+            fs.writeFileSync(filename, s, 'utf8');
+        } catch (e) {
+            logger.error("could not write cargo file: " + e);
+        }
     }
 
     #writeCargoToml() {
@@ -972,6 +1021,7 @@ class Project {
             this.#writeCompileCommands();
             this.#writeCppProperties();
         } else if (toolkit.isRust) {
+            this.#writeRustResourceMod();
             // this.#writeCargoToml();
         }
 
@@ -1372,72 +1422,6 @@ class Project {
             script.push("build $target | $dbg_out : cc " + Ninja.join(buildTree.cpp.array()));
             script.push("");
 
-        /*
-        } else if (toolkit.isRust) {
-
-            let targetName = "c64";
-            let targetConfig = "c64";
-            if (project.machine) {
-                targetName = (project.machine != "none") ? project.machine : null;
-                targetConfig = (project.machine != "none") ? project.machine : "unknown";
-            }
-            const targetConfigName = "mos-" + targetConfig + "-none";
-
-            const rustFlags = [
-                '"-C"', '"split-debuginfo=off"', '"-C"', '"target-cpu=mos6502"', '"-C"', '"dwarf-version=5"'
-            ];
-            if (targetName) {
-                rustFlags.push('"-C"')
-                rustFlags.push('"link-arg=--config=mos-' + targetConfig + '.cfg"');
-            }
-
-            const rf = rustFlags.join(',');
-
-            const flags = new NinjaArgs();
-
-            if (releaseBuild) {
-                flags.add('--release');
-            }
-
-            flags.add('--config', "'build.rustc=\"$rustc\"'");
-            flags.add('--config', "'target." + targetConfigName + ".linker=\"$clang\"'");
-            flags.add('--config', "'target." + targetConfigName + ".rustflags=[" + rf + "]'");
-            flags.add('--target', targetConfigName);
-            flags.add('--target-dir', './build');
-
-            flags.add(this._args);
-
-            script.push(Ninja.keyValue("rustc", (project.compiler || settings.rustcExecutable)));
-            script.push(Ninja.keyValue("cargo", (settings.cargoExecutable)));
-            script.push(Ninja.keyValue("clang", (settings.clangcExecutable)));
-            script.push("");
-
-            script.push(Ninja.keyArgs("flags", flags));
-            script.push("");
-
-            script.push("rule res");
-            script.push("    command = $python_exe $rc_exe $rc_flags -o $out $in");
-            script.push("");
-
-            script.push("rule rs");
-            script.push("    depfile = $out.d");
-            script.push("    deps = gcc");
-            script.push("    command = $cargo build --manifest-path build/Cargo.toml $flags");
-            script.push("");
-
-            buildTree.gen.forEach((to, from) => {
-                script.push(Ninja.build(to, from, "res"));
-            });
-            script.push("");
-
-            let target_build = "build $target | $dbg_out : rs " + Ninja.join(buildTree.rust.array());
-            if (buildTree.gen && buildTree.gen.size > 0) {
-                target_build += " | " + Ninja.join(buildTree.gen.array());
-            }
-            script.push(target_build);
-            script.push("");
-        */
-
         } else if (toolkit.isRust) {
 
             let targetName = "c64";
@@ -1447,7 +1431,7 @@ class Project {
                 targetConfig = (project.machine != "none") ? project.machine : "unknown";
             }
 
-            const asm_flags = new NinjaArgs(["-Wall", "-g"]);
+            const asm_flags = new NinjaArgs(["-Wall", "-g", "-Isrc", "-Isrc/asm"]);
             if (asm_flags.indexOf("--config ") == -1) asm_flags.add(["--config", "mos-" + targetConfig + ".cfg"]);
 
             const flags = new NinjaArgs();
@@ -1473,6 +1457,7 @@ class Project {
             flags.add("-C", "target-cpu=mos6502");
             flags.add("-C", "panic=\"abort\"");
             flags.add("-C", "dwarf-version=5");
+            //flags.add("-C", "target-feature=-static-stack");
 
             if (releaseBuild) {
                 flags.add("-C", "opt-level=\"s\"");
@@ -1480,6 +1465,8 @@ class Project {
                 flags.add("-C", "codegen-units=\"1\"");
             } else {
                 flags.add("-C", "opt-level=\"0\"");
+                flags.add("-C", "debug-assertions=no");
+                flags.add("-C", "overflow-checks=off");
             }
 
             flags.add(this._args);
@@ -1490,6 +1477,7 @@ class Project {
 
             script.push(Ninja.keyArgs("flags", flags));
             script.push(Ninja.keyArgs("asmflags", asm_flags));
+            script.push(Ninja.keyValueRaw("asmdefs", defines.join("-Wa,-defsym,")));
             script.push("");
 
             script.push("rule res");
@@ -1497,7 +1485,7 @@ class Project {
             script.push("");
 
             script.push("rule asm");
-            script.push("    command = $clang --target=mos -mcpu=mos6502 $asmflags -c -o $out $in");
+            script.push("    command = $clang --target=mos -mcpu=mos6502 $asmflags $asmdefs -c -o $out $in");
             script.push("");
             
             script.push("rule rust");
@@ -1523,6 +1511,7 @@ class Project {
                 target_build += " |";
 
                 if (buildTree.gen && buildTree.gen.size > 0) {
+                    target_build += " " + this.rustresourcemodfile;
                     target_build += " " + Ninja.join(buildTree.gen.array());
                 }
                

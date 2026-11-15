@@ -124,7 +124,8 @@ class Emulator extends DebugInterface {
             debugStepType: debugStepType,
             stopAtStackDepth: null,
             stackDepthMax: null,
-            stepStartAddress: debugInfo.getAddressInfo(cpu.PC)
+            stepStartAddress: debugInfo.getAddressInfo(cpu.PC),
+            stepSeenAddresses: new Set([cpu.PC])
         };
 
         const callStackDepth = cpu._callStack.length;
@@ -185,12 +186,27 @@ class Emulator extends DebugInterface {
 
                     let breakpoint = breakpoints.at(breakpointIndex);
                     if (null != breakpoint && pc ==  breakpoint.address) {
-                        if (null != breakpoint.logMessage) {
-                            this.fireEvent('logpoint', breakpoint);
-                        } else {
-                            this.fireEvent('breakpoint', breakpoint);
-                            exitReason = DebugInterruptReason.BREAKPOINT;
-                            break;
+                        const start = runFlags && runFlags.stepStartAddress;
+                        const current = start && debugInfo.getAddressInfo(pc);
+                        const sameStepLine = !session._isBasic && runFlags &&
+                            (runFlags.debugStepType == DebugStepType.STEP_IN ||
+                                runFlags.debugStepType == DebugStepType.STEP_OVER) &&
+                            (runFlags.debugStepType != DebugStepType.STEP_OVER ||
+                                runFlags.stopAtStackDepth == null ||
+                                cpu._callStack.length <= runFlags.stopAtStackDepth) &&
+                            !breakpoint.isBasic && !breakpoint.logMessage && current &&
+                            breakpoint.normalizedPath == start.normalizedPath &&
+                            breakpoint.line == start.line &&
+                            current.normalizedPath == start.normalizedPath &&
+                            current.line == start.line;
+                        if (!sameStepLine) {
+                            if (null != breakpoint.logMessage) {
+                                this.fireEvent('logpoint', breakpoint);
+                            } else {
+                                this.fireEvent('breakpoint', breakpoint);
+                                exitReason = DebugInterruptReason.BREAKPOINT;
+                                break;
+                            }
                         }
                     }
                 }
@@ -207,7 +223,16 @@ class Emulator extends DebugInterface {
 
             cpu.step();
 
+            let repeatedStepAddress = false;
+
             if (runFlags) {
+                if (!session._isBasic) {
+                    const waitingForReturn = (runFlags.debugStepType == DebugStepType.STEP_OVER ||
+                        runFlags.debugStepType == DebugStepType.STEP_OUT) &&
+                        runFlags.stopAtStackDepth != null && cpu._callStack.length > runFlags.stopAtStackDepth;
+                    repeatedStepAddress = !waitingForReturn && runFlags.stepSeenAddresses.has(cpu.PC);
+                    runFlags.stepSeenAddresses.add(cpu.PC);
+                }
                 if (!runFlags.stackDepthMax || cpu._callStack.length > runFlags.stackDepthMax) {
                     runFlags.stackDepthMax = cpu._callStack.length;
                 }
@@ -228,9 +253,8 @@ class Emulator extends DebugInterface {
                                 const addressInfo = stepStartAddress ? debugInfo.getAddressInfo(cpu.PC) : null;
 
                                 if (stepStartAddress && addressInfo) {
-                                    if (cpu.PC < stepStartAddress.address || cpu.PC > stepStartAddress.address_end) {
-                                        stopRun = true;
-                                    }
+                                    stopRun = (addressInfo.normalizedPath != stepStartAddress.normalizedPath ||
+                                        addressInfo.line != stepStartAddress.line);
                                 } else if (!stepStartAddress) {
                                     stopRun = true;
                                 } else if (runFlags.stackDepthMax > runFlags.stopAtStackDepth) {
@@ -243,9 +267,13 @@ class Emulator extends DebugInterface {
                         }
                     }
                 } else if (runFlags.debugStepType == DebugStepType.STEP_IN) {
+                    const prologue = debugInfo.getFunctionPrologueAt?.(cpu.PC);
+                    if (prologue) runFlags.stepPrologue = prologue;
                     const stepStartAddress = runFlags.stepStartAddress;
                     if (stepStartAddress) {
-                        if (cpu.PC < stepStartAddress.address || cpu.PC > stepStartAddress.address_end) {
+                        const addressInfo = debugInfo.getAddressInfo(cpu.PC);
+                        if (!addressInfo || addressInfo.normalizedPath != stepStartAddress.normalizedPath ||
+                            addressInfo.line != stepStartAddress.line) {
                             stopRun = true;
                         } else {
                             stopRun = false; // continue as there just was an RTS to the same code line
@@ -253,12 +281,19 @@ class Emulator extends DebugInterface {
                     } else {
                         stopRun = true;
                     }
+                    const pending = runFlags.stepPrologue;
+                    if (pending && cpu.PC >= pending.entry && cpu.PC < pending.stop) {
+                        stopRun = false;
+                    }
                 }
+                if (repeatedStepAddress) stopRun = true;
             }
 
             if (stopRun) {
                 const addressInfo = debugInfo.getAddressInfo(cpu.PC);
-                if (addressInfo != null) {
+                const stepOutFinished = (runFlags && runFlags.debugStepType == DebugStepType.STEP_OUT &&
+                    runFlags.stopAtStackDepth != null && cpu._callStack.length == runFlags.stopAtStackDepth);
+                if (addressInfo != null || repeatedStepAddress || debugInfo.hasAddresses === false || stepOutFinished) {
                     exitReason = DebugInterruptReason.BREAKPOINT;
                     break;
                 }

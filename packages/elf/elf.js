@@ -24,14 +24,16 @@ const { DwarfDebugInfoSection } = require('elf/debug_info');
 // Elf
 //-----------------------------------------------------------------------------------------------//
 class Elf {
-    constructor() {
+    constructor(sourceRoot) {
         this.#initialize();
+        this._sourceRoot = sourceRoot || null;
     }
 
     get header() { return this._header; }
     get format() { return this._header.format; }
     get sections() { return this._sections; }
     get buffer() { return this._buffer; }
+    get sourceRoot() { return this._sourceRoot; }
 
     load(filename) {
         this.#initialize();
@@ -45,7 +47,12 @@ class Elf {
         const section = this._sectionMap.get(name);
 
         if (section && !section.isResolved()) {
-            section.resolve();
+            try {
+                section.resolve();
+            } catch (err) {
+                section._resolved = false;
+                throw err;
+            }
         }
 
         return section;

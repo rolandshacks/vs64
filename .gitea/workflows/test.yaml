@@ -1,0 +1,32 @@
+name: Test code-runner
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  vs64:
+    runs-on: code-runner
+
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: |
+          npm install-test --engine-strict=false
+
+      - name: Build VSIX package
+        if: false
+        run: |
+          ./build_vsix_package.sh
+
+      - name: Upload VSIX artifact
+        if: false
+        uses: https://github.com/christopherHX/gitea-upload-artifact@v4
+        with:
+          name: vscode-extension
+          path: "*.vsix"
+          retention-days: 14
+          if-no-files-found: error

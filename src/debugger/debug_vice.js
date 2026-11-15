@@ -75,6 +75,7 @@ function getRequestTypeName(id) {
 
 const RECEIVE_BUFFER_SIZE = 256 * 1024;
 const RECEIVE_QUEUE_SIZE = 64;
+const MAX_UNMAPPED_LIBRARY_REPEATS = 4096;
 
 class Color {
     constructor(r, g, b) {
@@ -1197,11 +1198,37 @@ class ViceConnector extends DebugInterface {
 
         if (event.type == RequestType.RESPONSE_STOPPED) {
 
+            if (this._runFlags?.pauseReported) {
+                if (event.pc != null) this.getCpuState().cpuRegisters.PC = event.pc;
+                return;
+            }
+
+            if (this._runFlags?.pauseRequest) {
+                this._runFlags = { pauseReported: true };
+                this._stopped = true;
+                if (event.pc != null) {
+                    this.getCpuState().cpuRegisters.PC = event.pc;
+                    this.fireEvent('break', event.pc);
+                }
+                this.fireEvent('stopped', DebugInterruptReason.PAUSE);
+                return;
+            }
+
             const stepMode = (this._runFlags != null && this._runFlags.debugStepType != null);
 
             const vice = this._vice;
             if (vice) {
-                if (!this._basicMode && stepMode) {
+                if (event.pc != null) {
+                    this.getCpuState().cpuRegisters.PC = event.pc;
+                }
+                if (!this._basicMode && stepMode && !this._activeBreakpoint &&
+                    this._runFlags.stepAwaitingResume &&
+                    this.getCpuState().cpuRegisters.PC == this._runFlags.stepAdvanceAddress) {
+                    // A command may cause VICE to report a stop before it has
+                    // resumed to execute the requested instruction.
+                    return;
+                }
+                if (!this._basicMode && stepMode && !this._activeBreakpoint) {
                     // get current pc
                     const cpuState = this.getCpuState();
                     const pc = cpuState.cpuRegisters.PC;
@@ -1210,29 +1237,49 @@ class ViceConnector extends DebugInterface {
                     const runFlags = this._runFlags;
                     const stepStartAddress = runFlags.stepStartAddress;
                     const addressInfo = debugInfo.getAddressInfo(pc);
-                    const pauseRequest = runFlags.pauseRequest;
-
-                    let stopRun = false;
-                    if (addressInfo) {
+                    if (runFlags.debugStepType == DebugStepType.STEP_IN) {
+                        const prologue = debugInfo.getFunctionPrologueAt?.(pc);
+                        if (prologue) runFlags.stepPrologue = prologue;
+                    }
+                    const repeatedAddress = runFlags.stepSeenAddresses.has(pc);
+                    const currentFunction = repeatedAddress && !addressInfo && debugInfo.getFunctionByAddr &&
+                        debugInfo.getFunctionByAddr(pc);
+                    const insideUnmappedLibraryCall = !addressInfo && runFlags.stepStartFunction &&
+                        currentFunction && currentFunction.source == null &&
+                        currentFunction.address != runFlags.stepStartFunction.address;
+                    // Library code can loop without a project source row. Let
+                    // the source step reach the caller, with a bounded escape
+                    // for a helper that never returns.
+                    const repeatedStepStop = repeatedAddress && (!insideUnmappedLibraryCall ||
+                        ++runFlags.stepSkippedLibraryRepeats >= MAX_UNMAPPED_LIBRARY_REPEATS);
+                    let stopRun = (runFlags.debugStepType == DebugStepType.STEP_OUT ||
+                        repeatedStepStop);
+                    if (!stopRun && addressInfo) {
                         if (stepStartAddress) {
-                            if (pc < stepStartAddress.address || pc > stepStartAddress.address_end) {
+                            if (addressInfo.normalizedPath != stepStartAddress.normalizedPath ||
+                                addressInfo.line != stepStartAddress.line) {
                                 stopRun = true;
                             }
                         } else {
                             stopRun = true;
                         }
-                    } else if (pauseRequest && !debugInfo.hasAddresses) {
-                        // if pause is requested and no address info is available, just stop
+                    } else if (!stopRun && !debugInfo.hasAddresses) {
                         stopRun = true;
+                    }
+                    const pending = runFlags.stepPrologue;
+                    if (pending && !repeatedStepStop && pc >= pending.entry && pc < pending.stop) {
+                        stopRun = false;
                     }
 
                     if (stopRun) {
                         this._runFlags = null;
                         this._stopped = true;
-                        if (pauseRequest) this.fireEvent('break', pc);
-                        this.fireEvent('stopped', pauseRequest ? DebugInterruptReason.PAUSE : DebugInterruptReason.BREAKPOINT);
+                        this.fireEvent('stopped', DebugInterruptReason.BREAKPOINT);
                     } else {
-                        const stepOverSubroutines = true; //(addressInfo != null);
+                        runFlags.stepSeenAddresses.add(pc);
+                        const stepOverSubroutines = (runFlags.debugStepType != DebugStepType.STEP_IN);
+                        runFlags.stepAwaitingResume = true;
+                        runFlags.stepAdvanceAddress = pc;
                         vice.cmdAdvanceInstructions(stepOverSubroutines, 1);
                     }
 
@@ -1300,6 +1347,7 @@ class ViceConnector extends DebugInterface {
                             }
                         });
                     } else {
+                        this._runFlags = null;
                         this._stopped = true;
                         this.fireEvent('breakpoint', breakpoint);
                         this.fireEvent('stopped', DebugInterruptReason.BREAKPOINT);
@@ -1330,6 +1378,22 @@ class ViceConnector extends DebugInterface {
                     const addr = checkpoint.startAddr;
                     const breakpoint = breakpoints.findByAddress(addr);
                     if (breakpoint) {
+                        const runFlags = this._runFlags;
+                        const start = runFlags && runFlags.stepStartAddress;
+                        const current = start && debugInfo.getAddressInfo(addr);
+                        if (runFlags && runFlags.debugStepType != null &&
+                            runFlags.debugStepType != DebugStepType.STEP_OUT &&
+                            !breakpoint.isBasic && !breakpoint.logMessage && current &&
+                            breakpoint.normalizedPath == start.normalizedPath &&
+                            breakpoint.line == start.line &&
+                            current.normalizedPath == start.normalizedPath &&
+                            current.line == start.line) {
+                            // A source line can contain several code ranges. An
+                            // editor breakpoint in a later range must not end a
+                            // source step before it reaches another line. The
+                            // step loop still stops if it revisits this address.
+                            return;
+                        }
                         this._activeBreakpoint = breakpoint;
                     } else {
                         if (!session.isBasic) {
@@ -1348,6 +1412,7 @@ class ViceConnector extends DebugInterface {
 
         } else if (event.type == RequestType.RESPONSE_RESUMED) {
             this._stopped = false;
+            if (this._runFlags) this._runFlags.stepAwaitingResume = false;
         } else if (event.type == RequestType.CMD_REGISTERS_GET) {
             // do nothing
         } else {
@@ -1552,10 +1617,7 @@ class ViceConnector extends DebugInterface {
         const vice = this._vice;
         if (!vice) return;
 
-        this._runFlags = {
-            pauseRequest: true,
-            debugStepType: DebugStepType.STEP_IN
-        };
+        this._runFlags = { pauseRequest: true };
 
         await vice.cmdRegistersGet(); // dummy command to activate monitor
     }
@@ -1594,7 +1656,12 @@ class ViceConnector extends DebugInterface {
 
         this._runFlags = {
             debugStepType: debugStepType,
-            stepStartAddress: debugInfo.getAddressInfo(pc)
+            stepStartAddress: debugInfo.getAddressInfo(pc),
+            stepStartFunction: debugInfo.getFunctionByAddr ? debugInfo.getFunctionByAddr(pc) : null,
+            stepSeenAddresses: new Set([pc]),
+            stepSkippedLibraryRepeats: 0,
+            stepAwaitingResume: true,
+            stepAdvanceAddress: pc
         }
 
         logger.trace("ViceConnector.step()");

@@ -43,29 +43,29 @@ class Toolkit {
 
         switch (this.name) {
             case "acme":
-                this.builtInDefines = [ "__acme__"];
+                this.builtInDefines = [ "__acme__" ];
                 this.languageId = "asm";
                 this.languageIdOverride = "acme";
                 break;
             case "kick":
-                this.builtInDefines = [ "__kick__"];
+                this.builtInDefines = [ "__kick__" ];
                 this.languageId = "asm";
                 this.languageIdOverride = "kickass";
                 break;
             case "llvm":
-                this.builtInDefines = [ "__llvm__", "__clang__"];
+                this.builtInDefines = [ "__llvm__", "__clang__" ];
                 break;
             case "cc65":
-                this.builtInDefines = [ "__cc65__"];
+                this.builtInDefines = [ "__cc65__" ];
                 break;
             case "oscar64":
-                this.builtInDefines = [ "__oscar64__"];
+                this.builtInDefines = [ "__oscar64__" ];
                 break;
             case "basic":
-                this.builtInDefines = [ "__basic__"];
+                this.builtInDefines = [ "__basic__" ];
                 break;
             case "rust":
-                this.builtInDefines = [ "__rust__"];
+                this.builtInDefines = [];
                 break;
             default:
                 break;

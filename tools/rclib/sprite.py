@@ -54,7 +54,7 @@ class SpriteResource(Resource):
             data_size += len(sprite.data)
 
         s = ""
-        s += formatter.bytearray_begin.format(self.identifier, data_size) + "\n"
+        s += formatter.byte_array_begin(self.identifier, data_size) + "\n"
 
         idx = 0
 
@@ -89,7 +89,7 @@ class SpriteResource(Resource):
             s += '\n'
             idx += 1
 
-        s += formatter.bytearray_end.format(self.identifier, data_size) + '\n'
+        s += formatter.byte_array_end(self.identifier, data_size) + '\n'
         s += formatter.byte_array_size(self.identifier, data_size)
 
         """

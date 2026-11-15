@@ -151,6 +151,16 @@ class BaseFormatter:
         s += self.byte_array_size(arr_name, data_len)
         return s
 
+    def byte_array_begin(self, name: str, sz: int):
+        arr_name = name.upper() if self.uppercase_const else name
+        s = self.bytearray_begin.format(arr_name, sz)
+        return s
+
+    def byte_array_end(self, name: str, sz: int):
+        arr_name = name.upper() if self.uppercase_const else name
+        s = self.bytearray_end.format(arr_name, sz)
+        return s
+
     def byte_array_size(self, name: str, sz: int):
         """Format byte array size info."""
         arr_name = name.upper() if self.uppercase_const else name
@@ -268,6 +278,7 @@ class RustFormatter(BaseFormatter):
     def __init__(self, format_variant):
         super().__init__(format_variant)
         self.format = OutputFormat.RUST
+        self.file_header = '#![allow(dead_code)]\n\n'
         self.comment_begin = '//'
         self.commentline_char = '/'
         self.bytearray_begin = 'pub static {0} : [u8; {1}] = [\n'

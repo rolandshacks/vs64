@@ -72,7 +72,7 @@ class CharsetResource(Resource):
 
         ######
 
-        s += formatter.bytearray_begin.format(self.identifier, data_size) + "\n"
+        s += formatter.byte_array_begin(self.identifier, data_size) + "\n"
 
         scale = 1 if multicolor else 0
 
@@ -81,7 +81,7 @@ class CharsetResource(Resource):
             s += formatter.binary(self.charset_data, i*8, 8, bits_per_pixel, scale, 1, continued)
             s += '\n'
 
-        s += formatter.bytearray_end.format(self.identifier, data_size) + '\n'
+        s += formatter.byte_array_end(self.identifier, data_size) + '\n'
         s += formatter.byte_array_size(self.identifier, data_size)
 
         ######

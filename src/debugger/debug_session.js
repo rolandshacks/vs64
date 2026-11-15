@@ -808,7 +808,7 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
             return;
         }
 
-        const addressInfos = [];
+        const stackEntries = [];
 
         if (this._isBasic) {
             const basicState = await stateProvider.getBasicState();
@@ -817,84 +817,63 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
 
                 const addressInfo = debugInfo.getAddressInfo(pc);
                 if (!addressInfo) {
+                    const startFrame = Math.max(0, args?.startFrame || 0);
                     response.body = {
-                        stackFrames: [
-                            {
-                                id: stackFrameNumber,
-                                name: "BASIC",
-                                source: null,
-                                line: 0,
-                                column: 0,
-                                presentationHint: "normal"
-                            }
-                        ]
+                        stackFrames: startFrame === 0 ? [{
+                            id: stackFrameNumber,
+                            name: "BASIC",
+                            source: null,
+                            line: 0,
+                            column: 0,
+                            presentationHint: "normal"
+                        }] : [],
+                        totalFrames: 1
                     };
                     this.sendResponse(response);
                     return;
                 } else {
-                    addressInfos.push(addressInfo);
+                    stackEntries.push({ pc, addressInfo });
                 }
 
             }
 
         } else {
-            {
-                const addressInfo = debugInfo.getAddressInfo(cpuState.cpuRegisters.PC);
-                if (!addressInfo) {
-                    response.body = {
-                        stackFrames: [
-                            {
-                                id: stackFrameNumber,
-                                name: "current",
-                                source: null,
-                                line: 0,
-                                column: 0,
-                                presentationHint: "normal"
-                            }
-                        ]
-                    };
-                    this.sendResponse(response);
-                    return;
-                } else {
-                    addressInfos.push(addressInfo);
-                }
-            }
+            const pc = cpuState.cpuRegisters.PC;
+            stackEntries.push({ pc, addressInfo: debugInfo.getAddressInfo(pc) });
 
-            const callStack = cpuState.cpuInfo.callStack;
-            if (callStack) {
+            const callStack = cpuState.cpuInfo?.callStack;
+            if (Array.isArray(callStack)) {
                 for (let i=0; i<callStack.length; i++) {
-                    if (args.levels && addressInfos.length >= args.levels) break;
                     const depth = callStack.length - i - 1;
                     const pc = callStack[depth];
                     const stackAddressInfo = debugInfo.getAddressInfo(pc);
-                    if (!stackAddressInfo) break;
-                    addressInfos.push(stackAddressInfo);
+                    stackEntries.push({ pc, addressInfo: stackAddressInfo });
                 }
             }
         }
 
         const stackFrames = [];
 
-        for (const addressInfo of addressInfos) {
+        for (const { pc, addressInfo } of stackEntries) {
 
-            const source = {
+            const source = addressInfo?.source ? {
                 name: path.basename(addressInfo.source),
                 path: addressInfo.source,
                 presentationHint: "normal"
-            };
+            } : null;
 
-            const addr = addressInfo.address;
+            const addr = addressInfo?.address ?? pc;
             let frameName = debugInfo.getScopeName(addr);
 
             if (null == frameName) {
-                const debugLabel = addressInfo.findLabel();
+                const debugLabel = addressInfo?.findLabel?.();
                 if (debugLabel) {
                     frameName = debugLabel.name;
                 } else {
-                    if (stackFrameNumber > 0) {
+                    if (stackFrameNumber === DebugConstants.STACKFRAME_NUMBER) {
                         frameName = "current";
                     } else {
-                        "caller " + stackFrameNumber;
+                        frameName = "caller " + (stackFrameNumber - DebugConstants.STACKFRAME_NUMBER);
                     }
                 }
             }
@@ -903,7 +882,7 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
                 id: stackFrameNumber,
                 name: frameName,
                 source: source,
-                line: addressInfo.line,
+                line: addressInfo?.line || 0,
                 column: 0,
                 presentationHint: "normal"
             });
@@ -911,45 +890,48 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
             stackFrameNumber++;
         }
 
+        const startFrame = Math.max(0, args?.startFrame || 0);
+        const levels = args?.levels > 0 ? args.levels : stackFrames.length;
         response.body = {
-            stackFrames: stackFrames
+            stackFrames: stackFrames.slice(startFrame, startFrame + levels),
+            totalFrames: stackFrames.length
         };
 
         this.sendResponse(response);
     }
 
-    async getCStackTrace(response, _args) {
+    async getCStackTrace(response, args) {
 
         const debugInfo = this._debugInfo;
         const stateProvider = this._stateProvider;
         const cpuState = stateProvider.getCpuState();
 
-        let emu = this._emulator;
-
         const stackFrames = [];
         const stackAddrTable = [];
 
-        let stackPointer = cpuState.cpuRegisters.S;
-
-        //await emu.read(0x0, 1);
-
-        //let ptr = 0xF4 - 2; // 0xff;
-        let ptr = 0xff - 2;
-        while (ptr >= stackPointer) {
-            let addr = await emu.read(0x100+ptr + 1, 2);
-
-            if (addr >= 2) {
-
-                const sourceAddress = addr - 2;
-                const callerOpcode = await emu.read(sourceAddress);
-                if (callerOpcode == 0x20) { // check for JSR opcode
-                    stackAddrTable.push(sourceAddress);
-                    ptr -= 2;
+        const recordedCallStack = cpuState.cpuInfo?.callStack;
+        if (Array.isArray(recordedCallStack)) {
+            stackAddrTable.push(...recordedCallStack);
+        } else {
+            // External emulators do not expose call history. Find JSR return
+            // addresses on the 6502 hardware stack as a best-effort fallback.
+            const emu = this._emulator;
+            const stackPointer = cpuState.cpuRegisters.S;
+            let ptr = 0xff - 2;
+            while (ptr >= stackPointer) {
+                const addr = await emu.read(0x100 + ptr + 1, 2);
+                if (addr >= 2) {
+                    const sourceAddress = addr - 2;
+                    const callerOpcode = await emu.read(sourceAddress);
+                    if (callerOpcode == 0x20) {
+                        stackAddrTable.push(sourceAddress);
+                        ptr -= 2;
+                    } else {
+                        ptr--;
+                    }
                 } else {
                     ptr--;
                 }
-            } else {
-                ptr--;
             }
         }
 
@@ -958,22 +940,24 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
         for (let i=stackAddrTable.length-1; i>=0; i--) {
             const addr = stackAddrTable[i];
             const functionInfo = debugInfo.getFunctionByAddr(addr);
-            if (functionInfo == null) continue;
-
+            const inlineFunction = debugInfo.getInlineFunctionByAddr?.(addr);
             const addrInfo = debugInfo.getAddressInfo(addr);
+            if (!functionInfo && !inlineFunction && !addrInfo && !Array.isArray(recordedCallStack) &&
+                i != stackAddrTable.length - 1) continue;
 
-            const source = (addrInfo != null) ? addrInfo.source : functionInfo.source;
-            const line = (addrInfo != null) ? addrInfo.line : functionInfo.line;
+            const source = addrInfo?.source || functionInfo?.source;
+            const line = addrInfo?.line || functionInfo?.line || 0;
 
-            const sourceInfo = {
+            const sourceInfo = source ? {
                 name: path.basename(source),
                 path: source,
                 presentationHint: "normal"
-            };
+            } : null;
 
             stackFrames.push({
-                id: 1,
-                name: functionInfo.name,
+                id: DebugConstants.STACKFRAME_NUMBER + stackFrames.length,
+                name: inlineFunction?.name || functionInfo?.name ||
+                    (i == stackAddrTable.length - 1 ? 'current' : 'caller'),
                 source: sourceInfo,
                 line: line,
                 column: 0,
@@ -981,8 +965,11 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
             });
         }
 
+        const startFrame = Math.max(0, args?.startFrame || 0);
+        const levels = args?.levels > 0 ? args.levels : stackFrames.length;
         response.body = {
-            stackFrames: stackFrames
+            stackFrames: stackFrames.slice(startFrame, startFrame + levels),
+            totalFrames: stackFrames.length
         };
 
         this.sendResponse(response);
@@ -990,6 +977,7 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
 
     async scopesRequest(response, args) {
 
+        response.body = { scopes: [] };
         if (null != args && DebugConstants.STACKFRAME_NUMBER === args.frameId) {
 
             let emu = this._emulator;
@@ -998,10 +986,6 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
             const scopes = this._variablesProvider.getScopes(flagVdc);
 
             if (scopes && scopes.length > 0) {
-
-                response.body = {
-                    scopes: []
-                };
 
                 for (const scope of scopes) {
                     response.body.scopes.push(new DebugAdapter.Scope(scope[0], scope[1], false));
@@ -1304,6 +1288,12 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
 
     async #doDebugStep(response, debugStepType) {
         const emu = this._emulator;
+        if (!emu || !emu.supportsStep()) {
+            response.success = false;
+            response.message = "Stepping is not supported by this debugger";
+            this.sendResponse(response);
+            return;
+        }
 
         if (this._debugInfoDirty) {
             try {
@@ -1603,14 +1593,13 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
                 }
             }
 
-            if (symbol.data_type == DebugDataType.POINTER) {
-                // resolve pointer address
-                // (a pointer is an address pointing to another address...)
-                addr = mem[addr] + (mem[addr+1]<<8);
-            }
-
             if (null != ofs) {
                 addr += ofs;
+            }
+
+            if (symbol.data_type == DebugDataType.POINTER) {
+                // Resolve a pointer from its own storage address, including a member offset.
+                addr = mem[addr] + (mem[addr+1]<<8);
             }
 
             let mem_ref = addr;
@@ -1642,7 +1631,9 @@ class DebugSession extends DebugAdapter.LoggingDebugSession {
 
                         if (count < 256 && count < num_children) {
                             let ev = this.formatSymbolBytes(symbol, mem, ofs, true);
-                            if (ev == null) break;
+                            if (ev == null) {
+                                ev = "{" + Utils.formatMemory(mem, ofs, data_size, 1, ' ') + "}";
+                            }
                             if (v.length > 0) v += ", ";
                             v += ev;
                         }

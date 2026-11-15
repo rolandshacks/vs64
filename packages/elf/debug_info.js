@@ -109,11 +109,17 @@ class DwarfTag extends DwarfItem {
         this.id = null;
         this.elf = (parent != null) ? parent.elf : null;
         this.attributes = null;
+        this.offset = null; // section-relative DIE offset, used by DW_FORM_ref*
     }
 
     getAttribute(attributeNameCode) {
         if (!this.attributes) return null;
         return this.attributes.get(attributeNameCode);
+    }
+
+    getAttributeValue(attributeNameCode) {
+        const attribute = this.getAttribute(attributeNameCode);
+        return attribute ? attribute.value : null;
     }
 
     #deserialize(deserializer) {
@@ -135,8 +141,8 @@ class DwarfTag extends DwarfItem {
         const abbreviationCode = deserializer.readULEB128();
         if (!abbreviationCode) return;
 
-        const infoStruct = abbreviationTable.get(abbreviationCode);
-        if (!infoStruct) return;
+        const infoStruct = abbreviationTable.get(abbreviationCode, unit.debugAbbrevOffset);
+        if (!infoStruct) throw("unknown DWARF abbreviation");
 
         this.id = infoStruct.tag;
         this.tagName = Lang.getEnumKey(DwarfTagIds, this.id);
@@ -147,19 +153,31 @@ class DwarfTag extends DwarfItem {
             this.attributes = new Map();
             for (const attributeSpec of infoStruct.attributes) {
 
-                const value = deserializer.readAttribute(attributeSpec.formCode, params);
                 const attribute = {
                     code: attributeSpec.name,
-                    value: value
+                    formCode: attributeSpec.formCode
                 };
 
                 if (STORE_TEMP_VERBOSE_DEBUG_INFO) {
-                    attribute.name = Lang.getEnumKey(DwarfAttributeIds, attributeSpec.name);
-                    attribute.formCode = attributeSpec.formCode;
-                    attribute.formCodeName = Lang.getEnumKey(DwarfFormCodes, attributeSpec.formCode);
+                    attribute.name = Lang.getEnumKey(
+                        DwarfAttributeIds,
+                        attributeSpec.name
+                    );
+
+                    attribute.formCodeName = Lang.getEnumKey(
+                        DwarfFormCodes,
+                        attributeSpec.formCode
+                    );
+
                     //console.log("(" + name + " : " + Lang.getEnumKey(DwarfFormCodes, attributeSpec.formCode) + ")");
                     //console.log(name + " = " + attribute.value);
                 }
+
+                attribute.value = deserializer.readAttribute(
+                    attributeSpec.formCode,
+                    params,
+                    attributeSpec.implicitConst
+                );
 
                 this.attributes.set(attribute.code, attribute);
             }
@@ -180,6 +198,7 @@ class DwarfTag extends DwarfItem {
 
     static fromStream(deserializer, unit) {
         const tag = new DwarfTag(unit);
+        tag.offset = deserializer.ofs;
         tag.#deserialize(deserializer);
         if (null == tag.id) return null; // end entry
         return tag;
@@ -202,6 +221,7 @@ class DwarfUnit extends DwarfItem {
         this.typeSignature = null;
         this.typeOffset = null;
         this.dwoId = null;
+        this.offset = null; // section-relative start of the compilation unit
     }
 
     #deserialize(deserializer) {
@@ -254,6 +274,10 @@ class DwarfUnit extends DwarfItem {
                 break;
             }
             case DwarfUnitTypes.SplitType: { // DW_UT_split_type
+                this.addressSize = deserializer.read8();
+                this.debugAbbrevOffset = deserializer.readOffs();
+                this.typeSignature = deserializer.read64();
+                this.typeOffset = deserializer.readOffs();                
                 break;
             }
             default: {
@@ -275,7 +299,11 @@ class DwarfUnit extends DwarfItem {
             let tag = DwarfTag.fromStream(deserializer, this);
 
             if (tag == null) {
-                parentTag = stack.pop();
+                if (stack.length == 0) {
+                    parentTag = null;
+                } else {
+                    parentTag = stack.pop();
+                }
             } else {
                 if (null != parentTag) {
                     parentTag.addChild(tag);
@@ -297,6 +325,7 @@ class DwarfUnit extends DwarfItem {
 
     static fromStream(section, deserializer) {
         const unit = new DwarfUnit(section);
+        unit.offset = deserializer.ofs;
         unit.#deserialize(deserializer);
         return unit;
     }

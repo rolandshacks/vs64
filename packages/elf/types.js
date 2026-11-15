@@ -49,12 +49,12 @@ const ElfSectionTypes = {
 //-----------------------------------------------------------------------------------------------//
 
 const DwarfTypeCodes = {
-    None: 0,
-    Path: 1,
-    Index: 2,
-    Timestamp: 3,
-    Size: 4,
-    MD5: 5
+    None: 0x0,
+    Path: 0x1,
+    Index: 0x2,
+    Timestamp: 0x3,
+    Size: 0x4,
+    MD5: 0x5
 };
 
 const DwarfFormCodes = {
@@ -75,7 +75,7 @@ const DwarfFormCodes = {
     StrX3: 0x27,
     StrX4: 0x28,
     StrpSup: 0x1d,
-    LineStringRef: 0x1f,
+    LineStringP: 0x1f,
 
     Data1: 0x0b,
     Data2: 0x05,
@@ -110,6 +110,8 @@ const DwarfFormCodes = {
     LocListX: 0x22,
     RngListX: 0x23,
     Indirect: 0x16,
+
+    LoUser: 0x1f00
 };
 
 const DwarfAttributeIds = {
@@ -118,6 +120,7 @@ const DwarfAttributeIds = {
     Name: 0x03,
     Ordering: 0x09,
     ByteSize: 0x0b,
+    BitOffset: 0x0c,
     BitSize: 0x0d,
     StmtList: 0x10,
     LowPc: 0x11,
@@ -209,6 +212,7 @@ const DwarfAttributeIds = {
     StrOffsetsBase: 0x72,
     AddrBase: 0x73,
     RnglistsBase: 0x74,
+    DwoId: 0x75,
     DwoName: 0x76,
     Reference: 0x77,
     RvalueReference: 0x78,
@@ -233,7 +237,7 @@ const DwarfAttributeIds = {
     Defaulted: 0x8b,
     LoclistsBase: 0x8c,
     LoUser: 0x2000,
-    HiUser: 0x3f
+    HiUser: 0x3fff
 };
 
 const DwarfTagIds = {
@@ -304,7 +308,9 @@ const DwarfTagIds = {
     CallSite: 0x48,
     CallSiteParameter: 0x49,
     SkeletonUnit: 0x4a,
-    ImmutableType: 0x4b
+    ImmutableType: 0x4b,
+    LoUser: 0x4080,
+    HiUser: 0xffff
 };
 
 const DwarfUnitTypes = {
